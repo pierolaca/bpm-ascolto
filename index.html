@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>BPM all'ascolto</title>
+<meta name="claude:search" content="Strumento per misurare i BPM di un brano: ascolta la musica dal microfono del dispositivo e mostra in tempo reale il tempo in battiti al minuto. Si usa da iPhone o iPad, con pulsante di avvio, correzione del tempo doppio o dimezzato, tap tempo e analisi di un file audio. Aspetto scuro, numeri grandi, stile strumento da DJ.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BPM">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0c0f">
+<style>
+  :root{
+    --bg:#0b0c0f; --panel:#15171c; --line:#262a32; --text:#f2f3f5; --mute:#8b919c;
+    --accent:#ffb020; --ok:#3ddc97; --bad:#ff6b5e;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+    -webkit-text-size-adjust:100%;overscroll-behavior:none}
+  body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .app{max-width:720px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;padding:16px 18px 22px;gap:14px}
+  header{display:flex;align-items:center;justify-content:space-between;color:var(--mute);font-size:14px;letter-spacing:.04em;text-transform:uppercase}
+  .status{display:flex;align-items:center;gap:8px;font-weight:600}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--line)}
+  .listening .dot{background:var(--accent);animation:blink 1s infinite}
+  .locked .dot{background:var(--ok);animation:none}
+  @keyframes blink{50%{opacity:.25}}
+
+  .readout{background:var(--panel);border:1px solid var(--line);border-radius:28px;padding:22px 16px 18px;text-align:center;position:relative;overflow:hidden}
+  .bpm{font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-weight:800;
+    font-size:clamp(96px,30vw,190px);line-height:.95;letter-spacing:-.04em;font-variant-numeric:tabular-nums;
+    transition:color .25s}
+  .bpm.dim{color:#3a3f49}
+  .locked .bpm{color:var(--ok)}
+  .listening:not(.locked) .bpm:not(.dim){color:var(--accent)}
+  .unit{color:var(--mute);font-size:15px;letter-spacing:.2em;margin-top:4px}
+  .decimals{color:var(--mute);font-size:18px;margin-top:8px;min-height:24px;font-variant-numeric:tabular-nums}
+  .msg{color:var(--mute);font-size:15px;min-height:22px;margin-top:6px}
+  .pulse{position:absolute;top:18px;right:18px;width:16px;height:16px;border-radius:50%;background:var(--line)}
+  .pulse.on{background:var(--accent);animation:beat var(--per,.5s) steps(1,end) infinite}
+  .locked .pulse.on{background:var(--ok)}
+  @keyframes beat{0%{transform:scale(1.6);opacity:1}40%{transform:scale(1);opacity:.35}100%{transform:scale(1);opacity:.35}}
+
+  .conf{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:14px}
+  .conf>i{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .4s,background .3s}
+  .locked .conf>i{background:var(--ok)}
+
+  canvas{width:100%;height:86px;display:block;background:var(--panel);border:1px solid var(--line);border-radius:18px}
+
+  .row{display:flex;gap:10px}
+  button,.filebtn{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    min-height:58px;padding:0 18px;font-size:19px;font-weight:700;cursor:pointer;touch-action:manipulation;
+    display:flex;align-items:center;justify-content:center;gap:8px;user-select:none;-webkit-user-select:none;flex:1}
+  button:active,.filebtn:active{transform:scale(.97);background:#1c1f26}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1a1200;min-height:74px;font-size:23px;border-radius:24px}
+  button.primary.stop{background:var(--bad);border-color:var(--bad);color:#2a0805}
+  button.small{min-height:50px;font-size:17px}
+  .hint{color:var(--mute);font-size:13.5px;line-height:1.45;text-align:center;padding:0 8px}
+  .error{background:#2a1513;border:1px solid #5a2620;color:#ffb4aa;border-radius:16px;padding:12px 14px;font-size:14.5px;line-height:1.45;display:none}
+  .error b{color:#ffd2cc}
+  .filebtn input{display:none}
+  .tap-count{font-variant-numeric:tabular-nums;color:var(--mute);font-weight:600;font-size:15px}
+  @media (max-height:700px) and (orientation:landscape){
+    .app{padding-top:8px;gap:8px}.bpm{font-size:90px}canvas{height:56px}
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header>
+    <div class="status"><span class="dot"></span><span id="statusText">Pronto</span></div>
+    <div id="srInfo"></div>
+  </header>
+
+  <section class="readout">
+    <div class="pulse" id="pulse"></div>
+    <div class="bpm dim" id="bpm">--</div>
+    <div class="unit">BPM</div>
+    <div class="decimals" id="decimals"></div>
+    <div class="msg" id="msg">Avvia e avvicina il dispositivo alla musica</div>
+    <div class="conf"><i id="confBar"></i></div>
+  </section>
+
+  <canvas id="scope" aria-label="Andamento dei colpi ritmici"></canvas>
+
+  <div class="error" id="error"></div>
+
+  <button class="primary" id="startBtn">Ascolta</button>
+
+  <div class="row">
+    <button class="small" id="halfBtn" title="Dimezza il tempo">÷ 2</button>
+    <button class="small" id="tapBtn" title="Tap tempo"><span>Tap</span><span class="tap-count" id="tapCount"></span></button>
+    <button class="small" id="doubleBtn" title="Raddoppia il tempo">× 2</button>
+  </div>
+
+  <div class="row">
+    <label class="filebtn small" style="min-height:50px;font-size:17px">
+      Analizza un file audio
+      <input type="file" id="fileInput" accept="audio/*,.mp3,.m4a,.wav,.aif,.aiff,.flac">
+    </label>
+  </div>
+
+  <p class="hint">Per risultati migliori tieni il microfono vicino alla cassa e lascia 6–8 secondi per l'aggancio. Se il valore è la metà o il doppio di quello atteso usa ÷2 / ×2.</p>
+</div>
+
+<script>
+/* BpmDetector — rilevamento BPM in tempo reale da campioni audio mono.
+   Pipeline: FFT 1024/hop 256 -> flusso spettrale (log) -> novelty -> autocorrelazione -> pettine di tempo (0.1 BPM) -> stabilizzazione. */
+(function (root) {
+  'use strict';
+
+  function makeFFT(n) {
+    var levels = Math.round(Math.log(n) / Math.LN2);
+    var rev = new Uint16Array(n), i;
+    for (i = 0; i < n; i++) rev[i] = (rev[i >> 1] >> 1) | ((i & 1) << (levels - 1));
+    var cos = new Float32Array(n / 2), sin = new Float32Array(n / 2);
+    for (i = 0; i < n / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / n); sin[i] = Math.sin(2 * Math.PI * i / n); }
+    return function (re, im) {
+      var i, j, t, size, half, step, k, l, tre, tim;
+      for (i = 0; i < n; i++) {
+        j = rev[i];
+        if (j > i) { t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+      }
+      for (size = 2; size <= n; size <<= 1) {
+        half = size >> 1; step = n / size;
+        for (i = 0; i < n; i += size) {
+          for (j = i, k = 0; j < i + half; j++, k += step) {
+            l = j + half;
+            tre = re[l] * cos[k] + im[l] * sin[k];
+            tim = -re[l] * sin[k] + im[l] * cos[k];
+            re[l] = re[j] - tre; im[l] = im[j] - tim;
+            re[j] += tre; im[j] += tim;
+          }
+        }
+      }
+    };
+  }
+
+  var N = 1024, HOP = 256;
+  var fft = makeFFT(N);
+  var hann = new Float32Array(N);
+  for (var h = 0; h < N; h++) hann[h] = 0.5 - 0.5 * Math.cos(2 * Math.PI * h / (N - 1));
+
+  function BpmDetector(sampleRate, opts) {
+    opts = opts || {};
+    this.sr = sampleRate;
+    this.rate = sampleRate / HOP;                 // frame/s dell'envelope
+    this.minBpm = opts.minBpm || 70;
+    this.maxBpm = opts.maxBpm || 180;
+    this.prior = opts.prior || 125;
+    this.maxSec = opts.maxSec || 12;
+    this.cap = Math.ceil(this.maxSec * this.rate) + 8;
+    this.reset();
+    var binHz = sampleRate / N;
+    this.kMax = Math.min(N / 2 - 1, Math.floor(6000 / binHz));
+    this.kLow = Math.max(2, Math.floor(450 / binHz));
+    this.wts = new Float32Array(this.kMax + 1);
+    for (var k = 1; k <= this.kMax; k++) this.wts[k] = k <= this.kLow ? 2.0 : 1.0;
+    this.re = new Float32Array(N); this.im = new Float32Array(N);
+    this.prevL = new Float32Array(this.kMax + 1);
+  }
+
+  BpmDetector.prototype.reset = function () {
+    this.env = new Float32Array(this.cap);
+    this.frames = 0;            // frame totali scritti
+    this.ring = new Float32Array(N);
+    this.ringPos = 0; this.sinceHop = 0; this.filled = 0;
+    this.level = 0;             // livello (picco con decadimento) per il VU meter
+    this.activity = 0;          // quanto segnale c'è stato di recente
+    this.history = [];          // stime grezze recenti (ripiegate sull'ottava)
+    this.bpm = 0; this.conf = 0; this.locked = false;
+    if (this.prevL) this.prevL.fill(0);
+    this.energySum = 0; this.energyCount = 0;
+  };
+
+  BpmDetector.prototype.push = function (samples) {
+    var ring = this.ring, n = samples.length, i, s;
+    for (i = 0; i < n; i++) {
+      s = samples[i];
+      ring[this.ringPos] = s;
+      this.ringPos = (this.ringPos + 1) & (N - 1);
+      this.energySum += s * s; this.energyCount++;
+      if (this.filled < N) this.filled++;
+      if (++this.sinceHop >= HOP) {
+        this.sinceHop = 0;
+        if (this.filled >= N) this._frame();
+      }
+    }
+  };
+
+  BpmDetector.prototype._frame = function () {
+    var re = this.re, im = this.im, ring = this.ring, p = this.ringPos, i, k;
+    for (i = 0; i < N; i++) { re[i] = ring[(p + i) & (N - 1)] * hann[i]; im[i] = 0; }
+    fft(re, im);
+    var flux = 0, prev = this.prevL, wts = this.wts, a, L, d;
+    var norm = 4 / N;
+    for (k = 1; k <= this.kMax; k++) {
+      a = Math.sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+      L = Math.log(1 + 300 * a);
+      d = L - prev[k];
+      if (d > 0) flux += wts[k] * d;
+      prev[k] = L;
+    }
+    // livello RMS dell'ultimo hop
+    var rms = Math.sqrt(this.energySum / Math.max(1, this.energyCount));
+    this.energySum = 0; this.energyCount = 0;
+    this.level = Math.max(rms, this.level * 0.97);
+    this.activity = Math.max(rms > 0.002 ? 1 : 0, this.activity * 0.998);
+    this.env[this.frames % this.cap] = flux / this.kMax;
+    this.frames++;
+  };
+
+  // Stima grezza su una finestra dell'envelope: { bpm, score, conf } oppure null
+  BpmDetector.prototype.estimate = function (windowSec) {
+    var rate = this.rate;
+    var W = Math.min(this.frames, this.cap - 8, Math.floor((windowSec || this.maxSec) * rate));
+    if (W < 4 * rate) return null;
+    var x = new Float32Array(W), i, start = this.frames - W;
+    for (i = 0; i < W; i++) x[i] = this.env[(start + i) % this.cap];
+    // detrend: sottrae la media mobile (~0.4 s), raddrizza
+    var M = Math.max(3, Math.round(0.4 * rate)), cs = new Float64Array(W + 1);
+    for (i = 0; i < W; i++) cs[i + 1] = cs[i] + x[i];
+    var y = new Float32Array(W), lo, hi, m, sum = 0, sum2 = 0;
+    for (i = 0; i < W; i++) {
+      lo = Math.max(0, i - (M >> 1)); hi = Math.min(W, i + (M >> 1) + 1);
+      m = (cs[hi] - cs[lo]) / (hi - lo);
+      y[i] = Math.max(0, x[i] - m);
+      sum += y[i]; sum2 += y[i] * y[i];
+    }
+    var mean = sum / W, sd = Math.sqrt(Math.max(1e-12, sum2 / W - mean * mean));
+    if (sd < 1e-5) return null;
+    for (i = 0; i < W; i++) y[i] = (y[i] - mean) / sd;
+    // autocorrelazione
+    var maxLag = Math.min(Math.floor(6 * rate), Math.floor(W * 0.6));
+    var acf = new Float32Array(maxLag + 2), l, acc;
+    for (l = 0; l <= maxLag; l++) {
+      acc = 0;
+      for (i = 0; i + l < W; i++) acc += y[i] * y[i + l];
+      acf[l] = acc / (W - 0.5 * l);
+    }
+    var a0 = acf[0] || 1;
+    for (l = 0; l <= maxLag; l++) acf[l] /= a0;
+    // pettine: per ogni BPM candidato somma l'acf ai multipli del periodo
+    var best = -1, bestB = 0, scores = [], b, T, K, lag, ip, fr, v, cnt, sc, pr, lg;
+    for (b = this.minBpm; b <= this.maxBpm + 1e-6; b += 0.1) {
+      T = 60 / b * rate; sc = 0; cnt = 0;
+      for (K = 1; K <= 4; K++) {
+        lag = K * T; if (lag > maxLag) break;
+        ip = Math.floor(lag); fr = lag - ip;
+        v = acf[ip] * (1 - fr) + acf[ip + 1] * fr;
+        sc += v; cnt++;
+      }
+      if (cnt < 2) { scores.push(0); continue; }
+      sc /= cnt;
+      lg = Math.log(b / this.prior) / Math.LN2;
+      pr = Math.exp(-0.5 * (lg / 0.55) * (lg / 0.55));
+      sc *= (0.4 + 0.6 * pr);
+      scores.push(sc);
+      if (sc > best) { best = sc; bestB = b; }
+    }
+    if (bestB === 0) return null;
+    // raffinamento parabolico attorno al massimo
+    var idx = Math.round((bestB - this.minBpm) / 0.1), refined = bestB;
+    if (idx > 0 && idx < scores.length - 1) {
+      var s0 = scores[idx - 1], s1 = scores[idx], s2 = scores[idx + 1];
+      var den = s0 - 2 * s1 + s2;
+      if (den < 0) refined = bestB + 0.1 * 0.5 * (s0 - s2) / den;
+    }
+    var conf = Math.max(0, Math.min(1, (best - 0.06) / 0.30));
+    return { bpm: refined, score: best, conf: conf };
+  };
+
+  function median(a) { var s = a.slice().sort(function (p, q) { return p - q; }); return s[s.length >> 1]; }
+
+  // Aggiorna lo stato stabilizzato; da chiamare ogni ~0.5 s
+  BpmDetector.prototype.update = function () {
+    if (this.activity < 0.05) { this.conf = 0; this.locked = false; return this.state(); }
+    var e = this.estimate();
+    if (!e) return this.state();
+    var r = e.bpm;
+    if (this.history.length >= 3) {
+      var med = median(this.history);
+      while (r > med * 1.42) r /= 2;
+      while (r < med / 1.42) r *= 2;
+    }
+    if (e.conf > 0.12) {
+      this.history.push(r);
+      if (this.history.length > 9) this.history.shift();
+    }
+    this.conf = e.conf;
+    if (this.history.length >= 2) {
+      this.bpm = median(this.history);
+      var recent = this.history.slice(-5);
+      var mx = Math.max.apply(null, recent), mn = Math.min.apply(null, recent);
+      this.locked = recent.length >= 5 && (mx - mn) < 1.2 && e.conf > 0.3;
+    }
+    return this.state();
+  };
+
+  BpmDetector.prototype.state = function () {
+    return { bpm: this.bpm, conf: this.conf, locked: this.locked, level: this.level, seconds: this.frames / this.rate, samples: this.history.length };
+  };
+
+  // Analisi di un intero brano (Float32Array mono): restituisce { bpm, conf }
+  BpmDetector.analyzeBuffer = function (data, sr, opts) {
+    opts = opts || {};
+    var det = new BpmDetector(sr, { maxSec: 20, minBpm: opts.minBpm, maxBpm: opts.maxBpm });
+    var maxLen = Math.floor((opts.maxSeconds || 60) * sr);
+    var from = 0;
+    if (data.length > maxLen) from = Math.floor((data.length - maxLen) / 2);
+    var to = Math.min(data.length, from + maxLen), step = Math.floor(sr * 1.0), pos, ests = [], confs = [];
+    for (pos = from; pos < to; pos += step) {
+      det.push(data.subarray(pos, Math.min(to, pos + step)));
+      if ((pos - from) / sr >= 8) {
+        var e = det.estimate(20);
+        if (e) {
+          var r = e.bpm;
+          if (ests.length >= 3) { var m = median(ests); while (r > m * 1.42) r /= 2; while (r < m / 1.42) r *= 2; }
+          ests.push(r); confs.push(e.conf);
+        }
+      }
+    }
+    if (!ests.length) return null;
+    var conf = 0; for (var i = 0; i < confs.length; i++) conf += confs[i]; conf /= confs.length;
+    return { bpm: median(ests), conf: conf, count: ests.length };
+  };
+
+  BpmDetector.HOP = HOP;
+  if (typeof module !== 'undefined' && module.exports) module.exports = BpmDetector; else root.BpmDetector = BpmDetector;
+})(typeof self !== 'undefined' ? self : this);
+
+</script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var app = $('app'), bpmEl = $('bpm'), decEl = $('decimals'), msgEl = $('msg'), confBar = $('confBar'),
+      statusText = $('statusText'), srInfo = $('srInfo'), startBtn = $('startBtn'), errBox = $('error'),
+      pulse = $('pulse'), scope = $('scope'), tapCount = $('tapCount');
+
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var ctx = null, stream = null, src = null, proc = null, mute = null, det = null;
+  var running = false, timer = null, raf = null, mult = 1, rawBpm = 0, locked = false, fromFile = null;
+  var wakeLock = null;
+
+  function setUI(state) {          // 'idle' | 'listening' | 'locked'
+    app.classList.toggle('listening', state !== 'idle');
+    app.classList.toggle('locked', state === 'locked');
+    statusText.textContent = state === 'idle' ? (fromFile ? 'File' : 'Pronto') : state === 'locked' ? 'Agganciato' : 'In ascolto';
+  }
+
+  function showError(html) { errBox.innerHTML = html; errBox.style.display = html ? 'block' : 'none'; }
+
+  function render(conf) {
+    var shown = rawBpm * mult;
+    if (!rawBpm || shown < 30 || shown > 400) {
+      bpmEl.textContent = '--'; bpmEl.classList.add('dim'); decEl.textContent = ''; pulse.classList.remove('on');
+    } else {
+      bpmEl.textContent = String(Math.round(shown)); bpmEl.classList.remove('dim');
+      decEl.textContent = shown.toFixed(1) + ' BPM esatti';
+      var per = 60 / shown;
+      if (Math.abs((pulse._per || 0) - per) > 0.004) {
+        pulse._per = per; pulse.style.setProperty('--per', per.toFixed(3) + 's');
+        pulse.classList.remove('on'); void pulse.offsetWidth; pulse.classList.add('on');
+      }
+    }
+    confBar.style.width = Math.round((conf || 0) * 100) + '%';
+  }
+
+  /* ---------- microfono ---------- */
+  async function start() {
+    showError('');
+    if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return micUnavailable('Questo browser non offre l\'accesso al microfono.');
+    }
+    try {
+      ctx = ctx || new AC();
+      if (ctx.state === 'suspended') await ctx.resume();
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+      });
+    } catch (e) {
+      return micUnavailable(e && e.name === 'NotAllowedError'
+        ? 'Il permesso al microfono è stato negato o non è disponibile in questa pagina.'
+        : 'Impossibile aprire il microfono (' + (e && e.name ? e.name : 'errore') + ').');
+    }
+    fromFile = null; mult = 1; rawBpm = 0;
+    det = new BpmDetector(ctx.sampleRate);
+    src = ctx.createMediaStreamSource(stream);
+    proc = ctx.createScriptProcessor(2048, 1, 1);
+    mute = ctx.createGain(); mute.gain.value = 0;
+    proc.onaudioprocess = function (e) { if (det) det.push(e.inputBuffer.getChannelData(0)); };
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    running = true;
+    srInfo.textContent = Math.round(ctx.sampleRate / 100) / 10 + ' kHz';
+    startBtn.textContent = 'Ferma'; startBtn.classList.add('stop');
+    msgEl.textContent = 'Sto ascoltando…'; setUI('listening'); render(0);
+    timer = setInterval(tick, 500);
+    loop();
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+
+  function micUnavailable(text) {
+    showError('<b>Microfono non disponibile.</b> ' + text +
+      ' Per usarlo apri l\'app da un indirizzo https (non dall\'anteprima) e consenti il microfono. Nel frattempo puoi usare <b>Analizza un file audio</b>.');
+    setUI('idle'); msgEl.textContent = 'Microfono non attivo';
+  }
+
+  function stop() {
+    running = false;
+    clearInterval(timer); cancelAnimationFrame(raf);
+    try { proc && (proc.onaudioprocess = null); src && src.disconnect(); proc && proc.disconnect(); mute && mute.disconnect(); } catch (e) {}
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = src = proc = mute = null;
+    try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null;
+    startBtn.textContent = 'Ascolta'; startBtn.classList.remove('stop');
+    setUI('idle'); msgEl.textContent = rawBpm ? 'Ultimo valore rilevato' : 'Avvia e avvicina il dispositivo alla musica';
+    pulse.classList.remove('on');
+  }
+
+  function tick() {
+    if (!det) return;
+    var s = det.update();
+    var weak = det.activity < 0.05;
+    if (weak) { msgEl.textContent = 'Segnale troppo debole: avvicinati alla fonte'; setUI('listening'); render(0); return; }
+    if (!s.bpm) {
+      msgEl.textContent = s.seconds < 5 ? 'Raccolgo i primi secondi…' : 'Cerco un ritmo regolare…';
+      setUI('listening'); render(s.conf); return;
+    }
+    rawBpm = s.bpm; locked = s.locked;
+    msgEl.textContent = s.locked ? 'Tempo stabile' : 'Sto affinando…';
+    setUI(s.locked ? 'locked' : 'listening'); render(s.conf);
+  }
+
+  /* ---------- scope ---------- */
+  function loop() {
+    draw(); raf = requestAnimationFrame(loop);
+  }
+  function draw() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 3), w = scope.clientWidth, h = scope.clientHeight;
+    if (scope.width !== Math.round(w * dpr)) { scope.width = Math.round(w * dpr); scope.height = Math.round(h * dpr); }
+    var g = scope.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    if (!det || det.frames < 10) return;
+    var n = Math.min(det.frames, Math.floor(det.rate * 6), det.cap - 8), start = det.frames - n, i, mx = 1e-6, v;
+    for (i = 0; i < n; i++) { v = det.env[(start + i) % det.cap]; if (v > mx) mx = v; }
+    var accent = getComputedStyle(app).getPropertyValue(app.classList.contains('locked') ? '--ok' : '--accent');
+    g.fillStyle = accent.trim() || '#ffb020';
+    var bw = Math.max(1, w / n);
+    for (i = 0; i < n; i++) {
+      v = det.env[(start + i) % det.cap] / mx; v = Math.pow(v, 0.7);
+      var bh = Math.max(1, v * (h - 12));
+      g.globalAlpha = 0.35 + 0.65 * (i / n);
+      g.fillRect(i * w / n, h - 6 - bh, bw, bh);
+    }
+    g.globalAlpha = 1;
+  }
+
+  /* ---------- ottave e tap tempo ---------- */
+  $('halfBtn').onclick = function () { mult = Math.max(0.25, mult / 2); render(det ? det.conf : 1); };
+  $('doubleBtn').onclick = function () { mult = Math.min(4, mult * 2); render(det ? det.conf : 1); };
+
+  var taps = [];
+  $('tapBtn').onclick = function () {
+    var now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 2500) taps = [];
+    taps.push(now); if (taps.length > 12) taps.shift();
+    if (taps.length >= 3) {
+      var iv = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+      mult = 1; rawBpm = 60000 / iv; fromFile = null;
+      msgEl.textContent = 'Tap tempo'; setUI(running ? app.classList.contains('locked') ? 'locked' : 'listening' : 'idle'); render(1);
+      if (running) { det.history = []; }   // il tap ha la precedenza finché il rilevatore non si riaggancia
+    }
+    tapCount.textContent = taps.length >= 2 ? '· ' + taps.length : '';
+  };
+
+  /* ---------- analisi file ---------- */
+  $('fileInput').addEventListener('change', async function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    if (running) stop();
+    showError(''); setUI('idle'); msgEl.textContent = 'Analizzo "' + f.name + '"…'; bpmEl.classList.add('dim');
+    try {
+      var buf = await f.arrayBuffer();
+      var actx = new AC();
+      var audio = await new Promise(function (res, rej) { var p = actx.decodeAudioData(buf, res, rej); if (p && p.catch) p.catch(rej); });
+      var ch0 = audio.getChannelData(0), mono = ch0;
+      if (audio.numberOfChannels > 1) {
+        var ch1 = audio.getChannelData(1); mono = new Float32Array(ch0.length);
+        for (var i = 0; i < ch0.length; i++) mono[i] = 0.5 * (ch0[i] + ch1[i]);
+      }
+      await new Promise(function (r) { setTimeout(r, 30); });
+      var r = BpmDetector.analyzeBuffer(mono, audio.sampleRate, { maxSeconds: 60 });
+      try { actx.close(); } catch (e) {}
+      if (!r) { msgEl.textContent = 'Brano troppo corto o senza ritmo riconoscibile'; return; }
+      mult = 1; rawBpm = r.bpm; fromFile = f.name; det = null;
+      srInfo.textContent = Math.round(audio.duration) + ' s';
+      setUI('idle'); msgEl.textContent = f.name; render(r.conf);
+    } catch (e) {
+      showError('<b>Non riesco a leggere questo file.</b> Prova con un MP3, M4A o WAV.');
+      msgEl.textContent = '';
+    }
+  });
+
+  startBtn.onclick = function () { running ? stop() : start(); };
+  document.addEventListener('visibilitychange', async function () {
+    if (running && document.visibilityState === 'visible' && navigator.wakeLock) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+  });
+})();
+</script>
+</body>
+</html>
